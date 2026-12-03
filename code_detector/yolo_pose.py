@@ -47,10 +47,10 @@ class StereoDetector:
             "ts": None,
             "roi_id": 1000000,
             "label_type": "none",
-            "confidence": -999,
-            "bbox_coords": (-500, -500, -500, -500),
+            "confidence": -999.0,  # floats: se o 1º batch não tiver pessoas, o Delta
+            "bbox_coords": (-500, -500, -500, -500),  # fixava int e truncava a confiança
             "keypoints": [
-                [-1, -1, -1] for _ in range(17)
+                [-1.0, -1.0, -1.0] for _ in range(17)
             ],  # Lista de 17 keypoints padrão
         }
 

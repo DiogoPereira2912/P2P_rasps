@@ -12,7 +12,8 @@
 # Os labels têm de ser iguais aos das regras locais (labeling/rules_v2.yaml).
 # =====================================================================
 
-min_nos_default: 2     # por defeito, 2 câmaras têm de confirmar
+min_nos_default: 1     # basta 1 câmara ver a classe (cada câmara decide individualmente)
+                       # para exigir confirmação: subir para 2, ou pôr "min_nos: 2" numa regra
 prob_threshold: 0.5    # probabilidade a partir da qual um nó "vê" a classe (só no consenso)
 
 regras:
@@ -20,12 +21,11 @@ regras:
   - nome: "Queda"
     label: "QUEDA"
     prioridade: 1
-    min_nos: 1           # crítica: basta 1 câmara (a pessoa pode estar tapada nas outras)
 
   - nome: "Pedido de Auxílio"
     label: "SINAL_SOS"
-    prioridade: 2        # usa min_nos_default (2): gesto voluntário, confirmação reduz falsos alarmes
+    prioridade: 2
 
   - nome: "Alcance de Zona de Risco"
     label: "BRACO_ESTENDIDO"
-    prioridade: 3        # usa min_nos_default (2)
+    prioridade: 3

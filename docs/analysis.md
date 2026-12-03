@@ -78,12 +78,13 @@ deltalake nem sklearn).
 
 | Ficheiro | Conteúdo |
 |---|---|
-| `fig1_local_vs_consensus.pdf` | Macro-F1, balanced acc., MCC, danger recall: local vs GL vs FL (média ± IC 95% entre runs) |
-| `fig2_confusion_<modo>.pdf` | Matrizes de confusão normalizadas, local vs consenso |
+| `fig1_local_vs_consensus.pdf` | Macro-F1, balanced acc., MCC, danger recall: local → consenso, um painel por modo, emparelhado com o local dos mesmos runs |
+| `fig2_confusion_<modo>.pdf` | Matrizes de confusão (contagens + %), local vs consenso; classes sem amostras assinaladas |
 | `fig3_corrections.pdf` | Por classe: amostras corrigidas vs estragadas pelo consenso |
 | `fig4_latency_ecdf.pdf` | Latência predição → decisão global, GL vs FL |
 | `fig5_consensus_methods.pdf` | Métodos de consenso recalculados offline (mesmos dados) |
-| `metrics_summary.csv` | Tabela para o artigo (média ± IC 95%) |
+| `metrics_summary.csv` | Tabela para o artigo por modo e série (média; ± IC 95% só com ≥ 3 runs) |
+| `results_table.csv` | Tabela curta Local vs GL vs FL, com o ganho face ao local dos mesmos runs (a que a UI mostra) |
 | `metrics_per_run.csv` | Métricas de cada run |
 | `mcnemar_local_vs_consensus.csv` | Teste estatístico local vs consenso (mesmas amostras) |
 | `consensus_methods.csv` | Métricas por método de consenso |
@@ -136,7 +137,7 @@ Prometheus local, os Pis não precisam de estar ligados).
 | `runs.csv` | run_id, modo, início, fim |
 | `system_metrics.csv` | por run e nó: mensagens/bytes por tipo, CPU/RAM por serviço, latências p50/p95, rondas, temperatura |
 | `system_timeseries.csv` | séries dentro de cada run (decisões/min, tráfego, CPU, temperatura por nó) |
-| `figures/system_summary.csv` | tabela para o artigo (média ± IC 95% entre runs) |
+| `figures/system_summary.csv` | tabela para o artigo (média; ± IC 95% só com ≥ 3 runs) |
 | `figS1_traffic_by_kind` | mensagens/min entre nós por tipo (predições, decisões, datasets) |
 | `figS2_traffic_by_node` | mensagens de consenso recebidas por nó (concentração no central em FL) |
 | `figS3_consensus_cpu` | CPU do consenso por nó |
@@ -159,3 +160,38 @@ Tráfego **entre nós** = `agg` (predições), `train` (decisões), `dataset` (m
 | Labeler: `⚠️ Merge vazio` | Relógios dessincronizados → `tools/sync_clocks.py` |
 | `mode = desconhecido` | Dados gravados antes desta versão do aggregation |
 | Fig. 5 em falta | Dados sem `round_probs` (versão antiga) ou sem `global_rules.yaml` na experiência |
+
+## Dados sintéticos (sem encenar no lab)
+
+`tools/synth_detections.py` gera deteções de pose a partir de um guião (`docs/cenarios/*.csv`):
+esqueleto 3D com variação aleatória por ação, projetado em cada câmara que cobre a zona (cena e
+cobertura no topo do script), com ruído tipo YOLO (confiança baixa ao longe/lado oculto, pés
+cortados, falhas). Saída: `<out>/<nó>/raw_<nó>.parquet` (colunas das tabelas raw),
+`events.csv` (ground truth no formato do event_logger) e `meta.yaml`.
+```bash
+python3 tools/synth_detections.py docs/cenarios/treino_v2.csv --out experiments/synth/treino --seed 1 --reps 2
+```
+Serve para desenvolver e para ablações; a avaliação final do artigo deve incluir dados reais.
+
+## Figuras (versão curta)
+
+O `make_figures.py` gera só o essencial:
+- `results_table.csv`: câmara isolada vs consenso GL vs consenso FL (a tabela da UI);
+- `fig2_gl_health`: "o GL funciona?" — acerto ao longo do run (câmara isolada vs GL vs FL), nós que
+  entram em cada decisão e % de decisões iguais ao oráculo (consenso com todos os nós). Para sobrepor
+  GL e FL, os runs têm de seguir o mesmo guião (ex: inferência sintética com o mesmo dataset);
+- `fig6_timeline_<run>`: o que cada câmara viu vs o consenso vs a realidade (1 por run);
+- `fig4_latency_ecdf`: latência predição → decisão.
+- `table_probas.csv`: para cada ronda e cada algoritmo de agregação (regras, média, max, noisy-OR,
+  log-pool e "regras só com o último frame", como era antes), o vetor de probabilidades, a classe
+  escolhida e o GT — tudo recalculado offline sobre as mesmas predições (`round_probs`).
+  Resumo por modo e algoritmo em `table_probas_summary.csv`.
+
+Agregação no Pi (`aggregation_probs.py`): janela de 2 s (`agg_window_s`) e entram TODOS os frames de
+cada nó na janela (máximo de cada perigo, `pool_frames`); o `round_probs` guarda todos os frames.
+
+## Painéis do Grafana em PNG
+
+`tools/grafana_export.py` exporta os gráficos dos dashboards com o intervalo de cada run (precisa do
+serviço `renderer` do `control/compose.yaml` e de `grafana_token` no `inventory.secrets.yaml`).
+O botão 🚀 METRICS GENERATION da UI já o corre e guarda em `<exp>/grafana/<run_id>/`.

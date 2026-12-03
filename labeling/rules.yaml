@@ -1,4 +1,4 @@
-regras:
+regras: 
 
   - nome: "Operacao Grua"
     label: "PERIGO_GRUA"

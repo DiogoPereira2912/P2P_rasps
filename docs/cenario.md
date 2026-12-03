@@ -52,9 +52,12 @@ versão em uso escolhe-se no `inventory.yaml` (`local_rules` e `global_rules_tem
 | Prioridade | Classe | Condição (por pessoa) | `min_nos` |
 |---|---|---|---|
 | 1 | `QUEDA` | tronco a ≥ 60° da vertical **e** bounding box mais larga do que alta (≥ 1.0) | 1 |
-| 2 | `SINAL_SOS` | os **dois** pulsos acima do nariz (margem 0.1 × tronco) | 2 |
-| 3 | `BRACO_ESTENDIDO` | cotovelo ≥ 150° **e** pulso afastado do ombro na horizontal ≥ 0.8 × tronco | 2 |
+| 2 | `SINAL_SOS` | os **dois** pulsos acima do nariz (margem 0.1 × tronco) | 1 |
+| 3 | `BRACO_ESTENDIDO` | cotovelo ≥ 150° **e** pulso afastado do ombro na horizontal ≥ 0.8 × tronco | 1 |
 | — | `SAFE` | nenhuma regra (pessoas a trabalhar normalmente) | — |
+
+`min_nos` = 1 em todas (`min_nos_default: 1`): basta **uma** câmara ver a classe. Para voltar a
+exigir confirmação entre câmaras, subir o `min_nos_default` (a fig. 5 recalcula k = 1, 2, 3 offline).
 
 - Ficheiros: `labeling/rules_v2.yaml` (locais) e `labeling/global_rules_v2.example.yaml` (globais).
 - Várias pessoas no mesmo frame: a câmara dispara a regra se **pelo menos uma** pessoa a cumprir.
@@ -68,8 +71,9 @@ versão em uso escolhe-se no `inventory.yaml` (`local_rules` e `global_rules_tem
 
 **Versão de simulação** (`labeling/rules_v2_sim.yaml`, a usada por defeito no `inventory.yaml`):
 igual à v2, mas a **QUEDA é agachar-se até ao chão** (de cócoras) em vez de deitar — mais fácil de
-encenar no escritório. Deteção: distância vertical anca→tornozelo ≤ 0.5 × tronco. **Os pés têm de
-aparecer na imagem.** No artigo, descrever como "gesto substituto para simular uma queda".
+encenar no escritório. Deteção: **joelhos acima das ancas** (≥ 0.15 × tronco) — não precisa dos pés
+(na sessão de 25/11 as câmaras quase nunca viam os tornozelos e a regra anca→tornozelo nunca
+disparava). Os **joelhos** têm de aparecer na imagem. Sentar numa cadeira não dispara. No artigo, descrever como "gesto substituto para simular uma queda".
 Teste: `python3 labeling/test_rules_v2.py labeling/rules_v2_sim.yaml`.
 
 **Armadilhas a encenar** (não devem disparar): baixar-se para apanhar uma caixa, levantar só um
@@ -233,6 +237,14 @@ python3 tools/event_logger.py docs/cenarios/cenario_A.csv --tag cenarioA_rep1
 Grava em `experiments/event_logs/<data_hora>_<tag>.csv`. O `analysis/make_figures.py` usa-o
 automaticamente (§ "Ground truth humano" do [analysis.md](analysis.md)).
 
+**Também na recolha de treino** (guião `docs/cenarios/treino_v2.csv`, 7.5 min: 75 s de cada classe
+de perigo em 3 variações — de frente, de lado, zona de 1 câmara — mais armadilhas e SAFE). Na UI:
+Intervalo 1 s e Batches ≈ 460 (1 frame/s durante o guião todo). Assim o dataset de treino também tem
+ground truth humano, para comparar regras vs modelo e validar a melhoria por gossip:
+```bash
+python3 tools/event_logger.py docs/cenarios/treino_v2.csv --tag treino_rep1
+```
+
 > `experiments/` não vai para o git: fazer cópia de segurança dos registos (são dados da experiência).
 
 ---
@@ -243,3 +255,25 @@ automaticamente (§ "Ground truth humano" do [analysis.md](analysis.md)).
   análise para estatística é o **evento** (ou o run).
 - Cenário A × 5 repetições → 10 eventos por classe de perigo em cada modo (5 com 2 câmaras + 5 com 1).
 - Com 5 runs por modo, as barras de erro (IC 95%) da fig. 1 passam a ser informativas.
+
+## Cenários sintéticos para o artigo de classificação/agregação
+
+Guião `docs/cenarios/cenario_misto.csv` (~5 min, todas as classes misturadas, eventos curtos e longos,
+armadilhas, zonas A–D). Datasets (as deteções verdadeiras são IGUAIS entre cenários com a mesma seed):
+```bash
+python3 tools/synth_detections.py docs/cenarios/cenario_misto.csv --seed 2 --all-cams --out experiments/synth/S1-limpo
+python3 tools/synth_detections.py docs/cenarios/cenario_misto.csv --seed 2 --all-cams --out experiments/synth/S2-ruido --noisy-cam rasp4,rasp5 --noise-rate 0.3
+python3 tools/synth_detections.py docs/cenarios/cenario_misto.csv --seed 2 --all-cams --out experiments/synth/S3-oclusao --occluded-cam rasp2,rasp3 --occlusion-rate 0.7
+```
+S4-falha = dados do S1 + `--fail-node rasp1 --fail-at 120` no `synth_inject.py` (em FL o rasp1 é o central).
+Etiquetas: `<cenário>_s<seed>` (ex: `S2-ruido_s2`). Comparação: `python3 analysis/compare_scenarios.py
+experiments/*_S1-limpo experiments/*_S2-ruido ... --out experiments/comparacao`.
+
+### Campanha automática (tudo seguido)
+`tools/run_campaign.py` faz: relógios -> datasets -> (treino) -> runs GL/FL de cada cenário (espera pelo
+merge e envia STOP entre runs) -> métricas por cenário -> comparação. Corre no contentor da UI:
+```bash
+docker exec -d streamlit_control_center sh -c "cd /repo && python3 tools/run_campaign.py --name campanha1 --seeds 3 > experiments/campanha1.log 2>&1"
+tail -f experiments/campanha1.log
+```
+Opções: `--seeds 2,3,4`, `--scenarios S1-limpo,S4-falha-central`, `--train`, `--metrics-only`, `--dry-run`.

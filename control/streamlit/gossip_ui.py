@@ -1,3 +1,4 @@
+import unicodedata
 import streamlit as st
 import os, sys, time, glob, subprocess
 import pandas as pd
@@ -140,33 +141,21 @@ def run_repo_command(cmd, label):
     return True
 
 
-def show_classification_gains(summary):
-    """Cartões local -> consenso (GL e FL) a partir do metrics_summary.csv ("média ± ic")."""
-    value = lambda cell: float(str(cell).split("±")[0])
-    rows = summary.set_index("series")
-    if "local" not in rows.index:
-        return
-    st.markdown("**🎯 Ganho do consenso face ao nó isolado** (contra o ground truth do shop floor)")
-    labels = {"macro_f1": "Macro-F1", "danger_recall": "Deteção de perigos (recall)",
-              "false_alarm_rate": "Falsos alarmes"}
-    cols = st.columns(len(labels))
-    for col, (metric, label) in zip(cols, labels.items()):
-        local = value(rows.loc["local", metric])
-        parts = [f"{name} {value(rows.loc[mode, metric]):.2f}" for mode, name in
-                 (("gossip", "GL"), ("federated", "FL")) if mode in rows.index]
-        best = max((value(rows.loc[m, metric]) for m in ("gossip", "federated") if m in rows.index), default=local)
-        delta = best - local
-        col.metric(label, f"local {local:.2f} → " + " · ".join(parts), f"{delta:+.2f}",
-                   delta_color="inverse" if metric == "false_alarm_rate" else "normal")
-
-
-def show_figures(rel_dir, where_text):
-    """Mostra as figuras PNG geradas (os PDF para o artigo ficam na mesma pasta)."""
-    pngs = sorted(glob.glob(os.path.join(REPO_PATH, rel_dir, "*.png")))
-    st.success(f"✅ {len(pngs)} figuras (PDF + PNG). {where_text}")
-    cols = st.columns(2)
-    for i, png in enumerate(pngs):
-        cols[i % 2].image(png, caption=os.path.basename(png).replace(".png", ""), width="stretch")
+def results_table(exp_dir):
+    """Local vs GL vs FL: classificação (results_table.csv) + sistema (system_summary.csv)."""
+    clf_csv = os.path.join(REPO_PATH, exp_dir, "classification_performance", "results_table.csv")
+    sys_csv = os.path.join(REPO_PATH, exp_dir, "hardware_performance", "system_summary.csv")
+    if not os.path.exists(clf_csv):
+        return None
+    table = pd.read_csv(clf_csv).rename(columns={"Unnamed: 0": ""})
+    if os.path.exists(sys_csv):
+        sysm = pd.read_csv(sys_csv).set_index("mode")
+        modes = table[""].map(lambda r: "gossip" if "GL" in r else "federated")
+        for col, name in (("consensus_msgs_per_min", "Msgs consenso/min"),
+                          ("decision_delay_p50_s", "Latência decisão p50 (s)")):
+            table[name] = [sysm.loc[m, col] if r.startswith("Consenso") and m in sysm.index else ""
+                           for r, m in zip(table[""], modes)]
+    return table
 
 
 # --- INTERFACE PRINCIPAL (TABS) ---
@@ -493,150 +482,64 @@ with tab4:
 # --- TAB 5: TEST AND METRICS GENERATION ---
 with tab5:
     st.header("Test and Metrics Generation")
-    st.success("O sistema classifica em tempo real e gera métricas de desempenho.")
+    exp_name = st.text_input(
+        "Nome da experiência",
+        placeholder="ex: synthA (a mesma etiqueta usada na inferência)",
+        help="Entram todos os runs (GL e FL) cujo run_id contém este nome. "
+             "Resultados em experiments/<data>_<nome>/classification_performance e hardware_performance.",
+        key="exp_name",
+    ).strip().replace(" ", "_")
+    # sem acentos: as etiquetas dos runs (--tag) são ASCII ("oclusão" -> "oclusao")
+    exp_name = "".join(c for c in unicodedata.normalize("NFKD", exp_name) if not unicodedata.combining(c))
 
     col_start, col_stop = st.columns(2)
-
     with col_start:
-        if st.button(
-            "🚀 METRICS GENERATION",
-            type="primary",
-            width="stretch",
-            key="btn_test_start",
-        ):
-            with st.status("A lançar fase de teste...", expanded=True):
-                res = send_command_to_all("METRICS", {}, raspberry_ids, port)
-                for ip, status in res.items():
-                    st.write(f"**{ip}**: {status}")
-            st.toast("Modo METRICS Ativado!")
+        if st.button("🚀 GERAR MÉTRICAS", type="primary", width="stretch", key="btn_test_start",
+                     disabled=not exp_name):
+            with st.status("A gerar métricas...", expanded=True) as status:
+                st.write("📥 A trazer dados dos Pis...")
+                result = subprocess.run(["bash", "tools/fetch_results.sh", exp_name],
+                                        cwd=REPO_PATH, capture_output=True, text=True)
+                with st.expander("Logs: fetch"):
+                    st.code(result.stdout + result.stderr)
+                exp_dirs = [line.split("Resultados em:")[-1].strip()
+                            for line in result.stdout.splitlines() if "Resultados em:" in line]
+                exp_dir = exp_dirs[0] if exp_dirs else None
+                filt = ["--run-filter", exp_name]
+                ok_clf = ok_hw = False
+                if exp_dir:
+                    clf, hw = f"{exp_dir}/classification_performance", f"{exp_dir}/hardware_performance"
+                    st.write("🎯 Classificação (local vs GL vs FL)...")
+                    ok_clf = run_repo_command(
+                        [sys.executable, "analysis/make_figures.py", f"{exp_dir}/raw_data", "--out", clf] + filt,
+                        "classificação")
+                    st.write("🖥 Hardware (Prometheus + painéis do Grafana)...")
+                    ok_hw = run_repo_command(
+                        [sys.executable, "tools/export_metrics.py", "--since", "7d", "--out", hw] + filt,
+                        "métricas de hardware") and run_repo_command(
+                        [sys.executable, "analysis/system_figures.py", hw, "--out", hw, "--summary-only"],
+                        "resumo de hardware")
+                    run_repo_command([sys.executable, "tools/grafana_export.py", "--since", "7d",
+                                      "--grafana", "http://grafana:3000", "--out", hw] + filt, "Grafana")
+                ok = ok_clf or ok_hw
+                status.update(label="Concluído" if ok_clf and ok_hw else ("Concluído em parte" if ok else "Falhou"),
+                              state="complete" if ok else "error")
+            if exp_dir:
+                st.session_state["last_exp_dir"] = exp_dir
 
     with col_stop:
-        if st.button(
-            "⏹ PARAR SISTEMA",
-            type="secondary",
-            width="stretch",
-            key="btn_test_stop",
-        ):
+        if st.button("⏹ PARAR SISTEMA", type="secondary", width="stretch", key="btn_test_stop"):
             send_command_to_all("STOP", {}, raspberry_ids, port)
             st.error("Kill Switch Enviado!")
 
-    # ------------------------------------------------------------------
-    # Resultados de sistema (Prometheus) — artigo de desempenho GL vs FL
-    # ------------------------------------------------------------------
-    st.markdown("---")
-    st.header("📊 Resultados de sistema (GL vs FL)")
-    st.caption(
-        "Lidos do Prometheus, dentro da janela de cada run (do INFERENCE ao STOP). "
-        "Os Pis não precisam de estar ligados."
-    )
-
-    since = st.selectbox("Procurar runs nas últimas", ["6h", "24h", "3d", "7d"], index=1)
-    try:
-        runs = cached_runs(since)
-    except Exception as e:
-        runs = []
-        st.error(f"❌ Sem ligação ao Prometheus: {e}")
-
-    if not runs:
-        st.info("Nenhum run encontrado neste intervalo.")
-    else:
-        run_labels = {
-            r["run_id"]: f"{r['run_id']}  ({r['mode']}, {r['end'] - r['start']:.0f} s)" for r in runs
-        }
-        selected = st.multiselect(
-            "Runs", options=list(run_labels), default=list(run_labels), format_func=run_labels.get
-        )
-        chosen = [r for r in runs if r["run_id"] in selected]
-
-        if chosen:
-            table = pd.DataFrame([cached_kpis(r["run_id"], r["mode"], r["start"], r["end"]) for r in chosen])
+    exp_dir = st.session_state.get("last_exp_dir")
+    if exp_dir:
+        table = results_table(exp_dir)
+        if table is not None:
+            st.subheader("Local vs GL vs FL")
             st.dataframe(table, hide_index=True, width="stretch")
+            st.caption(f"Tudo em P2P_rasps/{exp_dir}/ (classification_performance e hardware_performance).")
 
-            # Comparação rápida GL vs FL (média dos runs selecionados)
-            by_mode = table.groupby("modo").mean(numeric_only=True)
-            first = table.groupby("modo").first()
-            if {"gossip", "federated"}.issubset(by_mode.index):
-                gl, fl = by_mode.loc["gossip"], by_mode.loc["federated"]
-                c1, c2, c3 = st.columns(3)
-                c1.metric("Mensagens de consenso/min (GL vs FL)",
-                          f"{gl['msgs consenso/min']:.0f} vs {fl['msgs consenso/min']:.0f}",
-                          f"GL = {gl['msgs consenso/min'] / max(fl['msgs consenso/min'], 1):.1f}× FL",
-                          delta_color="off")
-                c2.metric("Latência decisão p50 (GL vs FL)",
-                          f"{gl['latência decisão p50 (s)']:.2f} vs {fl['latência decisão p50 (s)']:.2f} s")
-                c3.metric("CPU consenso máx/mín nó (GL | FL)",
-                          f"{gl['CPU consenso máx nó (%)']:.1f}/{gl['CPU consenso mín nó (%)']:.1f} | "
-                          f"{fl['CPU consenso máx nó (%)']:.1f}/{fl['CPU consenso mín nó (%)']:.1f} %",
-                          "FL concentra no central", delta_color="off")
-
-                # Complemento: o que o GL ganha em troca das mensagens a mais
-                st.markdown("**🛡️ Robustez e distribuição** (o que o GL ganha em troca das mensagens a mais)")
-                c1, c2, c3, c4 = st.columns(4)
-                c1.metric("Nós que decidem", f"GL {first.loc['gossip', 'nós que decidem']}",
-                          f"FL {first.loc['federated', 'nós que decidem']}", delta_color="off")
-                c2.metric("Ponto único de falha", f"GL: {first.loc['gossip', 'ponto único de falha']}",
-                          f"FL: {first.loc['federated', 'ponto único de falha']}", delta_color="off")
-                c3.metric("Desequilíbrio de carga (máx/mín)",
-                          f"GL {gl['desequilíbrio de carga (máx/mín)']:.1f}×",
-                          f"FL {fl['desequilíbrio de carga (máx/mín)']:.1f}× (central)", delta_color="off")
-                c4.metric("Consenso alterou a decisão local",
-                          f"GL {gl['consenso alterou local (%)']:.0f}% · FL {fl['consenso alterou local (%)']:.0f}%",
-                          help="Rondas em que a decisão global foi DIFERENTE da predição local do nó. "
-                               "Não diz se a mudança acertou: isso vê-se contra o ground truth, na secção "
-                               "de classificação abaixo. Com todos os nós ativos, GL e FL decidem o mesmo, "
-                               "por isso este valor deve ser parecido nos dois modos.")
-
-            if st.button("📥 Exportar métricas + figuras de sistema", type="primary",
-                         width="stretch", key="btn_export_system"):
-                out_rel = f"experiments/system_metrics/{time.strftime('%Y-%m-%d_%H%M%S')}"
-                with st.status("A exportar do Prometheus e a gerar figuras...", expanded=True) as status:
-                    ok = run_repo_command(
-                        [sys.executable, "tools/export_metrics.py", "--since", since,
-                         "--run-ids", ",".join(selected), "--out", out_rel], "Export")
-                    if ok:
-                        ok = run_repo_command(
-                            [sys.executable, "analysis/system_figures.py", out_rel], "Figuras")
-                    status.update(label="Concluído" if ok else "Falhou", state="complete" if ok else "error")
-                if ok:
-                    show_figures(out_rel + "/figures", f"No Mac: P2P_rasps/{out_rel}/")
-
-    # ------------------------------------------------------------------
-    # Resultados de classificação (dados dos Pis) — artigo do caso de uso
-    # ------------------------------------------------------------------
-    st.markdown("---")
-    st.header("🎯 Resultados de classificação (local vs consenso)")
-    st.caption(
-        "Traz data_exports/ de todos os Pis (tools/fetch_results.sh) e gera as figuras "
-        "(analysis/make_figures.py). Os Pis têm de estar ligados."
-    )
-    col_a, col_b = st.columns(2)
-    fetch_name = col_a.text_input("Nome da experiência", value="sessao", key="fetch_name")
-    run_filter = col_b.text_input("Filtrar runs (texto do run_id, opcional)", key="fetch_filter",
-                                  placeholder="ex: cenarioA")
-
-    if st.button("📥 Trazer dados dos Pis + figuras de classificação", type="primary",
-                 width="stretch", key="btn_export_clf"):
-        with st.status("A trazer dados dos Pis...", expanded=True) as status:
-            result = subprocess.run(["bash", "tools/fetch_results.sh", fetch_name.strip() or "sessao"],
-                                    cwd=REPO_PATH, capture_output=True, text=True)
-            with st.expander("Logs do fetch"):
-                st.code(result.stdout + result.stderr)
-            exp_dirs = [line.split("Resultados em:")[-1].strip()
-                        for line in result.stdout.splitlines() if "Resultados em:" in line]
-            ok = bool(exp_dirs)
-            if ok:
-                cmd = [sys.executable, "analysis/make_figures.py", exp_dirs[0]]
-                if run_filter.strip():
-                    cmd += ["--run-filter", run_filter.strip()]
-                ok = run_repo_command(cmd, "Figuras")
-            status.update(label="Concluído" if ok else "Falhou", state="complete" if ok else "error")
-        if ok:
-            summary = os.path.join(REPO_PATH, exp_dirs[0], "figures", "metrics_summary.csv")
-            if os.path.exists(summary):
-                show_classification_gains(pd.read_csv(summary))
-                st.subheader("Resumo (média ± IC 95% entre runs)")
-                st.dataframe(pd.read_csv(summary), hide_index=True, width="stretch")
-            show_figures(exp_dirs[0] + "/figures", f"No Mac: P2P_rasps/{exp_dirs[0]}/")
 
 st.markdown("---")
 st.caption("📡 AIDI Gossip Protocol | Controlo Descentralizado")

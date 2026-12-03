@@ -1,4 +1,4 @@
-from aggregation_algs.algs import ALGS_DICT
+from aggregation_algs.algs import ALGS_DICT, pool_frames, danger_evidence
 from yaml import Loader, load
 from client.mqtt_layer import Communication_Layer
 import json, threading, time, uuid, os
@@ -12,7 +12,9 @@ from prometheus_client import start_http_server, Counter, Gauge, Histogram
 import warnings 
 warnings.filterwarnings("ignore")
 
-WINDOW_DURATION = 5.0 # Duração da janela de agregação em segundos
+# Duração da janela de agregação (s). Em cada janela entram TODOS os frames de cada nó
+# (pool_frames: o máximo de cada perigo), nenhum é descartado. Configurável: agg_window_s.
+WINDOW_DURATION = 2.0
 PROMETHEUS_PORT = 8002  # 8000 = pipeline, 8001 = video server, 8080 = cAdvisor
 
 class Aggregator:
@@ -68,10 +70,11 @@ class Aggregator:
         # Método de consenso: "rules" (mesmo critério do ground truth, global_rules.yaml)
         # ou "avg"/"fallback" (baselines). Cada linha gravada guarda o método usado.
         self.agg_method = self.config.get("aggregation_method", "rules")
+        self.window_s = float(self.config.get("agg_window_s", WINDOW_DURATION))
         # Identificador da experiência (enviado pela UI no comando INFERENCE)
         self.run_id = None
         self.run_mode = self.mode
-        print(f"⚙️ Método de agregação: {self.agg_method}")
+        print(f"⚙️ Método de agregação: {self.agg_method} | janela {self.window_s:.1f} s (todos os frames)")
 
         self._setup_prometheus_metrics()
 
@@ -170,8 +173,33 @@ class Aggregator:
         except Exception as e:
             print(f"⚠ Aviso: Prometheus exporter não arrancou: {e}")
 
-    def _run_aggregation(self, probs_dict):
+    @staticmethod
+    def _round_weights(buffer):
+        """Peso de cada nó = melhor qualidade de deteção (det_q_*) nos seus frames da janela.
+        Dados sem det_q (versão antiga do labeler) -> peso 1."""
+        weights = {}
+        for node, entries in buffer.items():
+            q = [v for e in entries for row in (e['data'] if isinstance(e['data'], list) else [e['data']])
+                 for k, v in row.items() if k.startswith("det_q") and v is not None]
+            weights[node] = float(max(q)) if q else 1.0
+        return weights
+
+    def _run_aggregation(self, probs_dict, weights=None):
         """Aplica o método configurado, com os parâmetros que cada um precisa."""
+        if self.agg_method in ("weighted_rules", "weighted_rules_temporal"):
+            # Evidência = soma dos pesos (qualidade da deteção) das câmaras que veem cada perigo.
+            # Versão temporal: soma também a evidência da ronda anterior, mas só se o perigo
+            # continuar a ser visto agora (a memória reforça, não prolonga o alarme).
+            ev = danger_evidence(probs_dict, weights, self.global_rules.get("prob_threshold", 0.5))
+            used = ev
+            if self.agg_method == "weighted_rules_temporal":
+                used = np.where(ev > 0, ev + getattr(self, "prev_evidence", 0), 0)
+                self.prev_evidence = ev
+            return self.aggregate(probs_dict, method="weighted_rules", weights=weights, evidence=used,
+                                  rules_config=self.global_rules, label_map=self.label_map)
+        if self.agg_method in ("weighted_avg", "weighted_fallback"):
+            return self.aggregate(probs_dict, method=self.agg_method, weights=weights,
+                                  threshold=0.3, priority_map=self.priority_map)
         if self.agg_method == "rules":
             return self.aggregate(probs_dict, method="rules",
                                   rules_config=self.global_rules, label_map=self.label_map)
@@ -180,21 +208,23 @@ class Aggregator:
                                   fallback_mode="priority", priority_map=self.priority_map)
         return self.aggregate(probs_dict, method=self.agg_method)
 
-    def _save_round(self, buffer, node_ids, final_label, final_probs, decision_ts):
+    def _save_round(self, buffer, node_ids, final_label, final_probs, decision_ts, weights=None):
         """
         Grava em local_inf_data_<nó> uma linha por amostra dos nós em node_ids, com tudo
         o que é preciso para a análise offline (analysis/):
           - device/node_id: nó que fez a predição local
           - mode, agg_method, run_id: para separar GL vs FL e métodos nos gráficos
           - pred_ts, decision_ts: latência predição -> decisão
-          - round_probs: probabilidades de TODOS os nós da ronda (permite recalcular
-            offline qualquer método de consenso sobre exatamente os mesmos dados)
+          - round_probs: probabilidades de TODOS os frames de TODOS os nós da ronda
+            {nó: [[p por classe] por frame]} -> recalcular offline qualquer método/janela
+            (analysis/table_probas.py)
         """
         global_vector = [float(p) for p in np.asarray(final_probs)[0]]
-        round_probs = json.dumps({str(k): [float(p) for p in v['pred_probs'][0]] for k, v in buffer.items()})
+        round_probs = json.dumps({str(k): [[float(p) for p in row] for e in entries for row in e['pred_probs']]
+                                  for k, entries in buffer.items()})
+        n_frames = sum(len(e['pred_probs']) for entries in buffer.values() for e in entries)
         frames = []
-        for nid in node_ids:
-            entry = buffer[nid]
+        for nid, entry in ((n, e) for n in node_ids for e in buffer[n]):
             raw_data = entry['data']
             if isinstance(raw_data, dict):
                 raw_data = [raw_data]
@@ -213,7 +243,10 @@ class Aggregator:
             df["pred_ts"] = float(entry['ts'])
             df["decision_ts"] = decision_ts
             df["n_nodes"] = len(buffer)
+            df["n_frames"] = n_frames
+            df["window_s"] = self.window_s
             df["round_probs"] = round_probs
+            df["round_weights"] = json.dumps({str(k): round(float(v), 4) for k, v in (weights or {}).items()})
             frames.append(df)
         if not frames:
             return
@@ -287,8 +320,10 @@ class Aggregator:
         self.m_msg_delay.labels(node=device, mode=self.mode).observe(max(0.0, time.time() - msg_ts))
 
         entry = {'ts': msg_ts, 'data': test_data, 'pred_probs': pred_probs, 'preds': preds, 'device': device}
-        if node_id not in buffer or msg_ts > buffer[node_id]["ts"]:
-            buffer[node_id] = entry
+        # Guarda TODAS as mensagens do nó na janela (antes ficava só a última e perdiam-se frames)
+        entries = buffer.setdefault(node_id, [])
+        if all(e['ts'] != msg_ts for e in entries):
+            entries.append(entry)
 
     def agg_worker(self):
         '''
@@ -327,7 +362,7 @@ class Aggregator:
 
             last_processed_ts[node_id] = msg_ts
 
-            print(f"⏳ [AGG] Recebi dados NOVOS. A abrir janela de {WINDOW_DURATION}s...")
+            print(f"⏳ [AGG] Recebi dados NOVOS. A abrir janela de {self.window_s}s...")
             print("PHASE ATUAL:", self.phase)
             print(f"[{self.broker_id}] RECEIVED on {topic}: {first_data}")
             
@@ -337,7 +372,7 @@ class Aggregator:
             self._process_msg_into_buffer(first_data, current_round_buffer)
             self.mqtt_com.msg_queue.task_done()
 
-            while (time.time() - collection_start_time) < WINDOW_DURATION:
+            while (time.time() - collection_start_time) < self.window_s:
                 try:
                     topic, data = self.mqtt_com.msg_queue.get(timeout=0.5)
                     if topic == "system/peers":
@@ -362,10 +397,15 @@ class Aggregator:
                 print("👷 [AGG] FL: sou worker, a decisão é do servidor central.")
                 continue
 
-            self.pred_probs_dict = {k: v['pred_probs'] for k, v in current_round_buffer.items()}
+            # 1 vetor por nó com todos os seus frames da janela ("algum frame viu o perigo")
+            self.pred_probs_dict = {
+                k: [pool_frames([row for e in entries for row in e['pred_probs']]).tolist()]
+                for k, entries in current_round_buffer.items()
+            }
             # Um erro numa ronda não pode matar o worker (thread) — regista e segue
             try:
-                final_probs = self._run_aggregation(self.pred_probs_dict)
+                round_weights = self._round_weights(current_round_buffer)
+                final_probs = self._run_aggregation(self.pred_probs_dict, round_weights)
             except Exception as e:
                 print(f"❌ [AGG] Erro na agregação, ronda ignorada: {e}")
                 self.pred_probs_dict = {}
@@ -387,13 +427,14 @@ class Aggregator:
             self.m_decisions.labels(**m_labels, decision=final_label).inc()
             self.m_nodes.labels(node=self.device_id).set(len(current_round_buffer))
             if self.node_id in current_round_buffer:
-                own = current_round_buffer[self.node_id]
+                own = current_round_buffer[self.node_id][-1]
                 if self.reverse_label_map.get(own['preds'][0]) != final_label:
                     self.m_divergence.labels(**m_labels).inc()
-            for entry in current_round_buffer.values():
-                self.m_decision_delay.labels(node=entry['device'], mode=self.mode).observe(
-                    max(0.0, decision_ts - entry['ts'])
-                )
+            for entries in current_round_buffer.values():
+                for entry in entries:
+                    self.m_decision_delay.labels(node=entry['device'], mode=self.mode).observe(
+                        max(0.0, decision_ts - entry['ts'])
+                    )
 
             # --- Gravação para a análise offline ---
             # GL: cada nó grava a SUA linha. FL: o central grava as de todos os nós.
@@ -402,7 +443,8 @@ class Aggregator:
                     nodes_to_save = list(current_round_buffer.keys())
                 else:
                     nodes_to_save = [self.node_id] if self.node_id in current_round_buffer else []
-                self._save_round(current_round_buffer, nodes_to_save, final_label, final_probs, decision_ts)
+                self._save_round(current_round_buffer, nodes_to_save, final_label, final_probs, decision_ts,
+                                 round_weights)
 
             # --- Envio da decisão global ---
             payload = {

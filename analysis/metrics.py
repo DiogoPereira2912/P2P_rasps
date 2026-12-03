@@ -69,12 +69,18 @@ def mcnemar(y_true, pred_a, pred_b):
     return {"only_a_correct": n01, "only_b_correct": n10, "p_value": p}
 
 
+MIN_RUNS_CI = 3  # com menos repetições o IC (t de Student) não tem significado (n=2 -> t=12.7)
+
+
 def mean_ci(values, confidence=0.95):
-    """Média e meia-largura do intervalo de confiança (t de Student) entre repetições."""
+    """
+    Média e meia-largura do intervalo de confiança (t de Student) entre repetições.
+    Com menos de MIN_RUNS_CI repetições devolve IC = NaN (não se mostra).
+    """
     values = np.asarray([v for v in values if not pd.isna(v)], dtype=float)
     if len(values) == 0:
         return np.nan, np.nan
-    if len(values) == 1:
-        return values[0], 0.0
+    if len(values) < MIN_RUNS_CI:
+        return values.mean(), np.nan
     half = stats.t.ppf((1 + confidence) / 2, len(values) - 1) * stats.sem(values)
     return values.mean(), half

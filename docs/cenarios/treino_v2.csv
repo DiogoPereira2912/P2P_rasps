@@ -1,0 +1,24 @@
+inicio_s,fim_s,acao,zona,n_camaras,esperado_min_nos_2,instrucao
+0,15,VAZIO,-,0,SAFE,Ninguém no campo de visão
+15,45,PRESENCA,A,2,SAFE,Caminhar/trabalhar normalmente na zona A, virar-se em várias direções
+45,70,QUEDA,A,2,QUEDA,De cócoras até ao chão, DE FRENTE para as câmaras (levantar e repetir 2-3x)
+70,80,PRESENCA,A,2,SAFE,Levantar e ficar de pé
+80,105,SOS,A,2,SINAL_SOS,Os DOIS braços esticados acima da cabeça, de frente (baixar e repetir 2-3x)
+105,115,PRESENCA,A,2,SAFE,Braços em baixo, de pé
+115,140,BRACO,A,2,BRACO_ESTENDIDO,Um braço esticado para o lado; alternar esquerdo/direito
+140,160,ARM_CAIXA,A,2,SAFE,ARMADILHA: baixar-se para apanhar uma caixa (tronco dobrado, sem ficar de cócoras)
+160,180,ARM_UM_BRACO,A,2,SAFE,ARMADILHA: levantar só um braço acima da cabeça; alternar
+180,200,ARM_APONTAR,A,2,SAFE,ARMADILHA: apontar com o braço meio dobrado
+200,220,ARM_CADEIRA,A,2,SAFE,ARMADILHA: sentar numa cadeira (se houver), de frente
+220,245,QUEDA,A,2,QUEDA,De cócoras, DE LADO para as câmaras (levantar e repetir 2-3x)
+245,255,PRESENCA,A,2,SAFE,Levantar e ficar de pé
+255,280,SOS,A,2,SINAL_SOS,Dois braços acima da cabeça, DE LADO / a acenar
+280,290,PRESENCA,A,2,SAFE,Braços em baixo, de pé
+290,315,BRACO,A,2,BRACO_ESTENDIDO,Braço esticado para a FRENTE / em diagonal; alternar
+315,325,VAZIO,-,0,SAFE,Mudar para a zona D (1 câmara)
+325,345,PRESENCA,D,1,SAFE,Caminhar na zona D sem gestos
+345,370,QUEDA,D,1,QUEDA,De cócoras na zona D (mais longe da câmara)
+370,395,SOS,D,1,SINAL_SOS,Dois braços acima da cabeça na zona D
+395,420,BRACO,D,1,BRACO_ESTENDIDO,Braço esticado para o lado na zona D
+420,435,ARM_CAIXA,D,1,SAFE,ARMADILHA: apanhar uma caixa na zona D
+435,450,VAZIO,-,0,SAFE,Sair do campo de visão. Fim

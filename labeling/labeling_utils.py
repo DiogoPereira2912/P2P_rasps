@@ -80,9 +80,9 @@ def load_class_mappings(yaml_path="labeling/global_rules.yaml"):
 import math
 
 NOSE, L_SH, R_SH, L_EL, R_EL, L_WR, R_WR, L_HIP, R_HIP = 0, 5, 6, 7, 8, 9, 10, 11, 12
-L_ANK, R_ANK = 15, 16
+L_KNEE, R_KNEE, L_ANK, R_ANK = 13, 14, 15, 16
 BODY_RULE_KEYS = ("torso_angle_min", "bbox_aspect_min", "wrists_above_nose", "arm_extended",
-                  "hip_to_ankle_max")
+                  "hip_to_ankle_max", "knees_above_hip")
 
 
 def _kp(kpts, i, min_conf):
@@ -143,6 +143,14 @@ def body_conditions_ok(kpts, bbox, cond, min_conf=0.3):
         if not ankle or abs(ankle[1] - hip[1]) / torso > cond["hip_to_ankle_max"]:
             return False
 
+    if "knees_above_hip" in cond:
+        # De cócoras: os joelhos sobem ACIMA das ancas (de pé ficam ~1 tronco abaixo; sentado
+        # numa cadeira ficam mais ou menos ao nível). Margem em comprimentos de tronco.
+        # Não precisa dos pés (as câmaras do escritório raramente os veem).
+        knee = _mid(_kp(kpts, L_KNEE, min_conf), _kp(kpts, R_KNEE, min_conf))
+        if not knee or hip[1] - knee[1] < cond["knees_above_hip"] * torso:
+            return False
+
     if "wrists_above_nose" in cond:
         nose = _kp(kpts, NOSE, min_conf)
         wrists = [_kp(kpts, L_WR, min_conf), _kp(kpts, R_WR, min_conf)]
@@ -167,6 +175,21 @@ def body_conditions_ok(kpts, bbox, cond, min_conf=0.3):
             return False
 
     return True
+
+
+def detection_quality(conf, keypoints):
+    """
+    Qualidade de UMA deteção do YOLO (peso do nó no consenso ponderado):
+    confiança da caixa x confiança média dos 17 keypoints. 0 se não há pessoa.
+    """
+    try:
+        conf = float(conf)
+    except (TypeError, ValueError):
+        return 0.0
+    if conf <= 0:
+        return 0.0
+    kc = [float(k[2]) for k in (keypoints or []) if len(k) >= 3]
+    return conf * (sum(min(max(c, 0.0), 1.0) for c in kc) / len(kc)) if kc else 0.0
 
 
 def frame_level(df_labelled):

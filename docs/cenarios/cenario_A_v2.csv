@@ -15,9 +15,9 @@ inicio_s,fim_s,acao,zona,n_camaras,esperado_min_nos_2,instrucao
 175,185,VAZIO,-,0,SAFE,Sair do campo de visão
 185,200,QUEDA,D,1,QUEDA,Agachar-se até ao chão na zona de 1 câmara (min_nos 1: deve dar QUEDA)
 200,210,VAZIO,-,0,SAFE,Levantar e sair do campo de visão
-210,225,SOS,D,1,SAFE,Dois braços acima da cabeça na zona de 1 câmara (min_nos 2: SAFE)
+210,225,SOS,D,1,SINAL_SOS,Dois braços acima da cabeça na zona de 1 câmara (min_nos 1: deve dar SINAL_SOS)
 225,235,VAZIO,-,0,SAFE,Sair do campo de visão
-235,250,BRACO,D,1,SAFE,Braço esticado para o lado na zona de 1 câmara (min_nos 2: SAFE)
+235,250,BRACO,D,1,BRACO_ESTENDIDO,Braço esticado para o lado na zona de 1 câmara (min_nos 1: deve dar BRACO_ESTENDIDO)
 250,260,VAZIO,-,0,SAFE,Sair do campo de visão
 260,275,PRESENCA,D,1,SAFE,Caminhar na zona de 1 câmara sem gestos
 275,300,VAZIO,-,0,SAFE,Fim do cenário

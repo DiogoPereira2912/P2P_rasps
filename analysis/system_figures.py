@@ -30,18 +30,48 @@ def modes_in(df):
     return [m for m in MODES if m in df["mode"].unique()]
 
 
-def bars_by_mode(ax, table, ylabel):
-    """table: índice = categoria, colunas = (mode, 'mean'|'ci')."""
+def bars_by_mode(ax, table, xlabel):
+    """
+    Gráfico de pontos (Cleveland): uma linha por categoria, um ponto por modo (GL / FL) ligados
+    por um traço, com o valor escrito. IC 95% como faixa só com >= 3 runs.
+    table: índice = categoria, colunas = (mode, 'mean'|'ci').
+    """
     modes = [m for m in MODES if (m, "mean") in table.columns]
-    x = np.arange(len(table))
-    width = 0.8 / max(1, len(modes))
-    for i, mode in enumerate(modes):
-        ax.bar(x + (i - (len(modes) - 1) / 2) * width, table[(mode, "mean")], width,
-               yerr=table[(mode, "ci")], capsize=2, color=COLORS[mode], label=SERIES_LABEL[mode],
-               error_kw={"linewidth": 0.6})
-    ax.set_xticks(x, table.index)
-    ax.set_ylabel(ylabel)
-    ax.legend(frameon=False)
+    y = np.arange(len(table))[::-1]
+    vals = np.concatenate([table[(m, "mean")].values for m in modes]) if modes else np.array([0])
+    span = np.nanmax(vals) if len(vals) and np.nanmax(vals) > 0 else 1
+    for yi, (_, row) in zip(y, table.iterrows()):
+        pts = [row[(m, "mean")] for m in modes if not pd.isna(row[(m, "mean")])]
+        if len(pts) == 2:
+            ax.plot(pts, [yi, yi], color="#D9D9D9", lw=2.2, zorder=1, solid_capstyle="round")
+        order = np.argsort([row[(m, "mean")] for m in modes])
+        close = len(pts) == 2 and abs(pts[0] - pts[1]) < 0.12 * span  # rótulos não se sobrepõem
+        for rank, i in enumerate(order):
+            m = modes[i]
+            v, h = row[(m, "mean")], row.get((m, "ci"), np.nan)
+            if pd.isna(v):
+                continue
+            if not pd.isna(h):
+                ax.plot([v - h, v + h], [yi, yi], color=COLORS[m], lw=3, alpha=0.25, zorder=2)
+            ax.scatter([v], [yi], s=30, color=COLORS[m], zorder=3, edgecolor="white", lw=0.6)
+            right = close or rank == len(order) - 1
+            dy = (4.5 if rank == len(order) - 1 else -4.5) if close else 0
+            x0 = max(pts) if close else v
+            ax.annotate(f"{v:.3g}", (x0, yi), xytext=(6 if right else -6, dy), textcoords="offset points",
+                        va="center", ha="left" if right else "right", fontsize=6.5, color=COLORS[m])
+    ax.set_yticks(y, table.index)
+    ax.set_ylim(-0.6, len(table) - 0.4)
+    ax.set_xlim(0, span * 1.18)
+    ax.set_xlabel(xlabel)
+    ax.xaxis.grid(True)
+    ax.spines["left"].set_visible(False)
+    handles = [plt.Line2D([], [], marker="o", ls="", color=COLORS[m], label=SERIES_LABEL[m]) for m in modes]
+    ax.legend(handles=handles, ncol=len(modes), loc="lower center", bbox_to_anchor=(0.5, 1.0),
+              handletextpad=0.2)
+
+
+def _height(table):
+    return 0.3 * len(table) + 0.75
 
 
 def summarize(df, by):
@@ -60,7 +90,7 @@ def fig_traffic_by_kind(m, out):
     """S1: mensagens/min entre nós por tipo (total da frota)."""
     d = per_minute(m[(m.metric == "mqtt_msgs_sent") & m.kind.isin(INTER_NODE)])
     t = summarize(d.assign(kind=d.kind.map(INTER_NODE)), ["kind"]).reindex(INTER_NODE.values()).dropna(how="all")
-    fig, ax = plt.subplots(figsize=(COL1, 2.0))
+    fig, ax = plt.subplots(figsize=(COL1, _height(t)))
     bars_by_mode(ax, t, "Mensagens / min (frota)")
     return _save(fig, out, "figS1_traffic_by_kind")
 
@@ -69,7 +99,7 @@ def fig_traffic_by_node(m, out):
     """S2: mensagens recebidas/min entre nós, por nó (concentração no central em FL)."""
     d = per_minute(m[(m.metric == "mqtt_msgs_received") & m.kind.isin(["agg", "train"])])
     t = summarize(d, ["node"])
-    fig, ax = plt.subplots(figsize=(COL1, 2.0))
+    fig, ax = plt.subplots(figsize=(COL1, _height(t)))
     bars_by_mode(ax, t, "Mensagens de consenso\nrecebidas / min")
     return _save(fig, out, "figS2_traffic_by_node")
 
@@ -78,7 +108,7 @@ def fig_consensus_cpu(m, out):
     """S3: CPU do serviço de consenso por nó."""
     d = m[(m.metric == "cpu_cores_by_service") & (m.kind == "aggregation")]
     t = summarize(d.assign(value=d.value * 100), ["node"])
-    fig, ax = plt.subplots(figsize=(COL1, 2.0))
+    fig, ax = plt.subplots(figsize=(COL1, _height(t)))
     bars_by_mode(ax, t, "CPU do consenso (% de 1 core)")
     return _save(fig, out, "figS3_consensus_cpu")
 
@@ -89,7 +119,7 @@ def fig_latency(m, out):
               "decision_delay_p50": "Decisão p50", "decision_delay_p95": "Decisão p95"}
     d = m[m.metric.isin(labels)].assign(metric=lambda x: x.metric.map(labels))
     t = summarize(d, ["metric"]).reindex(labels.values()).dropna(how="all")
-    fig, ax = plt.subplots(figsize=(COL1, 2.0))
+    fig, ax = plt.subplots(figsize=(COL1, _height(t)))
     bars_by_mode(ax, t, "Latência (s)")
     return _save(fig, out, "figS4_latency")
 
@@ -99,14 +129,18 @@ def fig_resources(m, out):
     d = m[(m.metric == "cpu_cores_by_service") & m.kind.isin(SERVICES)]
     d = d.groupby(["run_id", "mode", "kind"])["value"].mean().reset_index()  # média dos nós
     t = d.groupby(["mode", "kind"])["value"].mean().unstack("kind").reindex(columns=list(SERVICES)).fillna(0)
-    t = t.reindex([m_ for m_ in MODES if m_ in t.index])
+    t = t.reindex([m_ for m_ in MODES[::-1] if m_ in t.index])  # GL em cima
     fig, ax = plt.subplots(figsize=(COL1, 1.9))
     left = np.zeros(len(t))
     palette = ["#999999", "#56B4E9", "#009E73", "#D55E00", "#CC79A7", "#F0E442"]
     for color, service in zip(palette, SERVICES):
-        ax.barh([SERIES_LABEL[m_] for m_ in t.index], t[service], left=left, color=color, label=SERVICES[service])
+        ax.barh([SERIES_LABEL[m_] for m_ in t.index], t[service], left=left, color=color, height=0.55,
+                edgecolor="white", linewidth=0.6, label=SERVICES[service])
         left += t[service].values
     ax.set_xlabel("CPU médio por nó (cores)")
+    ax.xaxis.grid(True)
+    ax.set_axisbelow(True)
+    ax.spines["left"].set_visible(False)
     ax.legend(frameon=False, ncol=3, loc="lower center", bbox_to_anchor=(0.5, 1.0), fontsize=6)
     return _save(fig, out, "figS5_resources_by_service")
 
@@ -115,12 +149,12 @@ def fig_temperature(m, out):
     """S6: temperatura máxima por nó (viabilidade em edge; throttling do Pi 5 ~85 °C)."""
     d = m[m.metric == "temp_max_c"]
     t = summarize(d, ["node"])
-    fig, ax = plt.subplots(figsize=(COL1, 1.9))
+    fig, ax = plt.subplots(figsize=(COL1, _height(t)))
     bars_by_mode(ax, t, "Temperatura máx. (°C)")
-    ax.axhline(85, color="#D55E00", linestyle="--", linewidth=0.8)
-    ax.text(ax.get_xlim()[1], 85.5, "throttling", ha="right", va="bottom", fontsize=6, color="#D55E00")
-    lo = max(0, np.nanmin(t.xs("mean", axis=1, level=1).values) - 15)
-    ax.set_ylim(lo, 95)
+    lo = max(0, np.nanmin(t.xs("mean", axis=1, level=1).values) - 10)
+    ax.set_xlim(lo, 95)
+    ax.axvline(85, color="#D55E00", linestyle=(0, (3, 2)), linewidth=0.8)
+    ax.text(85, -0.5, " throttling 85 °C", ha="left", va="bottom", fontsize=6, color="#D55E00")
     return _save(fig, out, "figS6_temperature")
 
 
@@ -131,7 +165,8 @@ def fig_rounds_timeline(ts, out):
     for run_id, sub in d.groupby("run_id"):
         fig, ax = plt.subplots(figsize=(COL1, 1.8))
         for node, s in sub.groupby("node"):
-            ax.plot(s["t_s"], s["value"], linewidth=0.9, label=node)
+            ax.plot(s["t_s"], s["value"], linewidth=1.0, alpha=0.9, label=node)
+        ax.yaxis.grid(True)
         ax.set_xlabel("Tempo desde o início do run (s)")
         ax.set_ylabel("Decisões / min")
         ax.legend(frameon=False, ncol=5, loc="lower center", bbox_to_anchor=(0.5, 1.0), fontsize=6)
@@ -151,7 +186,8 @@ def scalability_table(m, out):
     fig, ax = plt.subplots(figsize=(COL1, 2.0))
     for mode in modes_in(t):
         s = t[t["mode"] == mode].groupby("n_nodes")["value"].mean()
-        ax.plot(s.index, s.values, marker="o", color=COLORS[mode], label=SERIES_LABEL[mode])
+        ax.plot(s.index, s.values, marker="o", ms=4, color=COLORS[mode], label=SERIES_LABEL[mode])
+    ax.yaxis.grid(True)
     ax.set_xlabel("Nº de nós")
     ax.set_ylabel("Mensagens de consenso / min")
     ax.legend(frameon=False)
@@ -163,6 +199,8 @@ def main():
     parser.add_argument("folder", help="pasta do export (experiments/system_metrics/<data>)")
     parser.add_argument("--run-filter", help="só runs cujo run_id contém este texto")
     parser.add_argument("--out", help="pasta das figuras (default: <folder>/figures)")
+    parser.add_argument("--summary-only", action="store_true",
+                        help="só a tabela system_summary.csv (as figuras de sistema vêm do Grafana)")
     args = parser.parse_args()
 
     folder = Path(args.folder)
@@ -189,7 +227,7 @@ def main():
                 d = per_minute(d)
             vals = d.groupby("run_id")["value"].agg(agg) * scale
             mean, half = mean_ci(vals)
-            return f"{mean:.3g} ± {half:.2g}"
+            return f"{mean:.3g}" if pd.isna(half) else f"{mean:.3g} ± {half:.2g}"
         rows.append({
             "mode": mode, "runs": sub.run_id.nunique(),
             "consensus_msgs_per_min": stat("mqtt_msgs_sent", ["agg", "train"], minute=True),
@@ -202,6 +240,8 @@ def main():
     summary = pd.DataFrame(rows)
     summary.to_csv(out / "system_summary.csv", index=False)
     print("\n" + summary.to_string(index=False))
+    if args.summary_only:
+        return
 
     made = [fig_traffic_by_kind(m, out), fig_traffic_by_node(m, out), fig_consensus_cpu(m, out),
             fig_latency(m, out), fig_resources(m, out), fig_temperature(m, out), scalability_table(m, out)]

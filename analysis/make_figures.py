@@ -17,9 +17,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from aggregation_algs.algs import aggregate_avg, rules_aggregation
 from experiment import load_experiments, recompute_consensus, load_event_logs, attach_human_gt
-from figures import (paper_style, fig_local_vs_consensus, fig_confusion, fig_corrections,
-                     fig_latency, fig_methods, run_metrics)
+from figures import paper_style, fig_latency, run_metrics, fig_timeline, fig_gl_health, oracle_decisions
 from metrics import classification_metrics, mcnemar, mean_ci
+from table_probas import build_table_probas, synth_det_quality
 
 SERIES_METRICS = ["macro_f1", "balanced_accuracy", "mcc", "danger_recall", "false_alarm_rate", "accuracy"]
 
@@ -38,14 +38,42 @@ def per_run_series(df, classes, gt_col="GLOBAL_STATUS"):
     return pd.concat([local, consensus], ignore_index=True)
 
 
+def _fmt(mean, half, digits=3):
+    """'0.823' com < 3 runs (sem IC); '0.823 ± 0.041' com >= 3."""
+    return f"{mean:.{digits}f}" if pd.isna(half) else f"{mean:.{digits}f} ± {half:.{digits}f}"
+
+
 def summary_table(per_run):
+    """Média (± IC 95% se >= 3 runs) por modo e série. O local é o dos MESMOS runs do modo."""
     rows = []
-    for series, sub in per_run.groupby("series", sort=False):
-        row = {"series": series, "runs": sub["run_id"].nunique()}
+    for (mode, series), sub in per_run.groupby(["mode", "series"], sort=False):
+        row = {"mode": mode, "series": "local" if series == "local" else "consenso",
+               "runs": sub["run_id"].nunique()}
         for m in SERIES_METRICS:
-            mean, half = mean_ci(sub[m])
-            row[m] = f"{mean:.3f} ± {half:.3f}"
+            row[m] = _fmt(*mean_ci(sub[m]))
         rows.append(row)
+    return pd.DataFrame(rows).sort_values(["mode", "series"], ascending=[False, False])
+
+
+COMPACT = {"macro_f1": "Macro-F1", "mcc": "MCC", "danger_recall": "Deteção de perigos",
+           "false_alarm_rate": "Falsos alarmes"}
+
+
+def compact_table(per_run):
+    """
+    Tabela curta Local vs GL vs FL (para a UI / texto do artigo). Cada consenso aparece junto do
+    local DOS MESMOS runs (comparação emparelhada); entre parênteses, o ganho face a esse local.
+    """
+    rows = []
+    for mode, name in (("gossip", "GL"), ("federated", "FL")):
+        sub = per_run[per_run["mode"] == mode]
+        if sub.empty:
+            continue
+        cons, loc = sub[sub.series == mode].set_index("run_id"), sub[sub.series == "local"].set_index("run_id")
+        rows.append({"": f"Local (runs {name})", "runs": len(loc),
+                     **{lab: f"{loc[m].mean():.2f}" for m, lab in COMPACT.items()}})
+        rows.append({"": f"Consenso {name}", "runs": len(cons),
+                     **{lab: f"{cons[m].mean():.2f} ({(cons[m] - loc[m]).mean():+.2f})" for m, lab in COMPACT.items()}})
     return pd.DataFrame(rows)
 
 
@@ -82,6 +110,8 @@ def main():
                         help="incluir linhas antigas sem run_id (gravadas antes do aggregation atual)")
     parser.add_argument("--events", nargs="*",
                         help="registos do tools/event_logger.py (default: experiments/event_logs/*.csv)")
+    parser.add_argument("--synth", help="pasta do dataset sintético usado (experiments/synth/...): "
+                        "ativa os algoritmos ponderados pela confiança da deteção na table_probas")
     args = parser.parse_args()
 
     df, rules, report = load_experiments(args.experiments)
@@ -111,6 +141,9 @@ def main():
     summary = summary_table(per_run)
     summary.to_csv(out / "metrics_summary.csv", index=False)
     print("\n" + summary.to_string(index=False))
+    compact = compact_table(per_run)
+    compact.to_csv(out / "results_table.csv", index=False)
+    print("\n" + compact.to_string(index=False))
 
     tests = []
     for mode, sub in df.groupby("mode"):
@@ -119,28 +152,47 @@ def main():
     pd.DataFrame(tests).to_csv(out / "mcnemar_local_vs_consensus.csv", index=False)
     print("\nMcNemar local vs consenso:\n" + pd.DataFrame(tests).to_string(index=False))
 
-    # --- Figuras ---
-    made = [fig_local_vs_consensus(per_run, out), fig_corrections(df, classes, out), fig_latency(df, out)]
-    for mode in df["mode"].unique():
-        made.append(fig_confusion(df, classes, mode, out))
-    if rules and "round_probs" in df.columns:
-        methods = method_comparison(df, classes, rules)
-        if methods is not None:
-            methods.to_csv(out / "consensus_methods.csv", index=False)
-            made.append(fig_methods(methods, out))
-
     # --- Ground truth humano (registo de eventos), se existir para estes runs ---
     event_files = args.events if args.events is not None else sorted((ROOT / "experiments" / "event_logs").glob("*.csv"))
-    df = attach_human_gt(df, load_event_logs(event_files))
+    events = load_event_logs(event_files)
+    df = attach_human_gt(df, events)
     human = df[df["HUMAN_GT"].notna()]
+    gt_col = "HUMAN_GT" if len(human) > 0.5 * len(df) else "GLOBAL_STATUS"
+
+    # --- table_probas: cada algoritmo de agregação sobre as mesmas rondas ---
+    det_q = None
+    if args.synth:
+        tags = {t for t in df["run_id"].astype(str).str.split("_").str[3:].str.join("_")}
+        logs = [f for f in event_files if any(str(f).endswith(f"_{t}.csv") for t in tags)]
+        det_q = synth_det_quality(args.synth, logs)
+    table, alg_summary = build_table_probas(df, rules, classes, gt_col=gt_col, det_quality=det_q)
+    if table is not None:
+        table.to_csv(out / "table_probas.csv", index=False)
+        alg_summary.to_csv(out / "table_probas_summary.csv", index=False)
+        print(f"\n🧮 Algoritmos de agregação (GT: {gt_col}):\n" + alg_summary.to_string(index=False))
+
+    # --- Figuras (poucas, as que respondem a "o GL funciona?") ---
+    made = []
+    if rules:
+        label_map = {c: i for i, c in enumerate(classes)}
+        oracle = lambda probs: classes[int(rules_aggregation(probs, rules_config=rules, label_map=label_map,
+                                                              verbose=False)[0].argmax())]
+        df = oracle_decisions(df, oracle)
+        made.append(fig_gl_health(df, gt_col, out))
+    made += fig_timeline(df, classes, out, gt_col=gt_col, events=events)
+    made.append(fig_latency(df, out))
     if not human.empty:
         print(f"\n👤 Ground truth humano: {len(human)}/{len(df)} predições dentro de segmentos registados")
         per_run_h = per_run_series(human, classes, gt_col="HUMAN_GT")
         per_run_h.to_csv(out / "metrics_per_run_humanGT.csv", index=False)
         summary_h = summary_table(per_run_h)
         summary_h.to_csv(out / "metrics_summary_humanGT.csv", index=False)
+        if gt_col == "HUMAN_GT":
+            # A tabela principal (e a da UI) passa a ser contra a REALIDADE, não contra as regras
+            compact = compact_table(per_run_h)
+            compact.to_csv(out / "results_table.csv", index=False)
+            print("\n📋 results_table.csv contra o GT humano/sintético:\n" + compact.to_string(index=False))
         print(summary_h.to_string(index=False))
-        made.append(fig_local_vs_consensus(per_run_h, out, name="fig1b_local_vs_consensus_humanGT"))
         # Qualidade das próprias regras: GT das regras vs o que aconteceu
         rules_q = classification_metrics(human["HUMAN_GT"], human["GLOBAL_STATUS"], classes)
         pd.DataFrame([rules_q]).to_csv(out / "rules_vs_humanGT.csv", index=False)

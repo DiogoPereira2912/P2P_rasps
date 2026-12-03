@@ -14,6 +14,7 @@ from labeling_utils import (
     body_conditions_ok,
     BODY_RULE_KEYS,
     frame_level,
+    detection_quality,
 )
 from metrics import MetricsAnalyzer
 from prometheus_client import start_http_server
@@ -208,6 +209,14 @@ class Labeller:
                 df_raw["bbox_coords"].tolist(), index=df_raw.index
             )
             df_raw = df_raw.drop(columns=["bbox_coords"])
+        # Tipos fixos: se o 1º batch só tiver o payload "sem pessoa" (inteiros), o Delta fixava
+        # o schema em int e truncava as confianças (0.87 -> 0) de todos os batches seguintes
+        if "confidence" in df_raw.columns:
+            df_raw["confidence"] = df_raw["confidence"].astype(float)
+        if "keypoints" in df_raw.columns:
+            df_raw["keypoints"] = df_raw["keypoints"].apply(
+                lambda k: [[float(v) for v in p] for p in k]
+            )
 
         if self.phase == "COLLECTION":
             if self.is_finished:
@@ -305,6 +314,11 @@ class Labeller:
             )
             binary_df = pd.DataFrame(binary_cols.tolist(), index=df_working.index)
             df_labelled = pd.concat([df_working[["ts"]], binary_df], axis=1)
+            # Qualidade da deteção (peso no consenso ponderado). NÃO é feature do modelo:
+            # o pipeline retira as colunas det_q_* antes de classificar.
+            df_labelled[f"det_q_{self.device_id}"] = [
+                detection_quality(c, k) for c, k in zip(df_working.get("confidence", []), df_working.get("keypoints", []))
+            ]
             # Várias pessoas no frame -> 1 linha por frame (regra a 1 se alguém a cumprir)
             df_labelled = frame_level(df_labelled)
             df_labelled["ts"] = df_labelled["ts"].astype(str)

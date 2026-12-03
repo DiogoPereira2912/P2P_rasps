@@ -43,10 +43,8 @@ Depois de alterar `control/streamlit/requirements.txt`: `docker compose up -d --
 | 2. Data Collection | 🔴 Iniciar Gravação | comando `COLLECTION` — os nós gravam dados raw e trocam datasets |
 | 3. Treino | 🏋️ Iniciar Treino | comando `TRAIN` — cada nó treina o seu modelo com `local_output_<nó>` e guarda em `models/` |
 | 4. Inferência | 🚀 Iniciar Inferência | comando `INFERENCE` com o modo **GL** ou **FL** (+ servidor central em FL) |
-| 5. Metrics | 🚀 Metrics Generation | comando `METRICS` — relatórios rápidos em cada Pi (`results/`) |
+| 5. Metrics | 🚀 Gerar métricas | só um campo: o nome (a etiqueta usada na inferência; entram os runs GL e FL cujo run_id o contém). Traz os dados dos Pis (`tools/fetch_results.sh`) e cria `experiments/<data>_<nome>/` com `raw_data/` (dados dos Pis), `classification_performance/` (`analysis/make_figures.py`: tabela + figuras) e `hardware_performance/` (`tools/export_metrics.py` + painéis do Grafana em PNG, `tools/grafana_export.py`). A página mostra a tabela Local vs GL vs FL. ⏹ Parar sistema envia STOP. Pis ligados |
 | | 📊 Resultados de sistema | escolher runs → tabela por run + comparação GL vs FL (mensagens, latência, CPU do consenso), complementada com robustez e distribuição (nós que decidem, ponto único de falha, desequilíbrio de carga, correções do consenso). Do Prometheus; Pis podem estar desligados |
-| | 📥 Exportar métricas + figuras de sistema | `tools/export_metrics.py` + `analysis/system_figures.py` → `experiments/system_metrics/<data>/` no Mac, figuras mostradas na página |
-| | 📥 Trazer dados dos Pis + figuras de classificação | `tools/fetch_results.sh` + `analysis/make_figures.py` → `experiments/<data>_<nome>/` no Mac (Pis ligados) |
 | todas | ⏹ Parar | comando `STOP` |
 
 Os comandos são publicados em `system/control/` no broker de **cada** IP da lista.

@@ -6,7 +6,8 @@
 # labeling/global_rules_v2.example.yaml servem para as duas versões.
 # Qual é usada: "local_rules" no inventory.yaml.
 #
-# Requisito: os PÉS têm de aparecer na imagem (a QUEDA usa os tornozelos).
+# A QUEDA usa os JOELHOS acima das ancas (não precisa dos pés: na sessão de 25/11 as câmaras
+# quase nunca viam os tornozelos e a versão anterior, hip_to_ankle_max, nunca disparava).
 # No artigo: descrever a QUEDA como "gesto substituto (agachamento) para simular uma queda".
 # =====================================================================
 
@@ -19,7 +20,8 @@ regras:
     prioridade: 1
     condicoes:
       confidence_min: 0.5
-      hip_to_ankle_max: 0.5      # anca a menos de 0.5 troncos acima dos pés (de pé ~1.0)
+      knees_above_hip: 0.15      # joelhos >= 0.15 troncos acima das ancas (de pé ~1 abaixo)
+      # alternativa se os pés estiverem visíveis: hip_to_ankle_max: 0.5
 
   - nome: "Pedido de Auxílio"
     label: "SINAL_SOS"

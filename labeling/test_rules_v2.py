@@ -47,6 +47,11 @@ def poses():
     crouch = {i: (x, y + 150) for i, (x, y) in STANDING.items() if i not in (13, 14, 15, 16)}
     crouch.update({13: (-110, 200), 14: (110, 200), 15: (-50, 350), 16: (50, 350)})
     p["agachado até ao chão (de cócoras)"] = crouch
+    p["agachado, pés fora da imagem"] = {i: xy for i, xy in crouch.items() if i not in (15, 16)}
+    # sentado numa cadeira, de frente: ancas descem, joelhos ficam ~ao nível das ancas
+    sit = {i: (x, y + 80) for i, (x, y) in STANDING.items() if i <= 12}
+    sit.update({13: (-50, 190), 14: (50, 190), 15: (-50, 320), 16: (50, 320)})
+    p["armadilha: sentado numa cadeira"] = sit
     p["SOS: dois braços acima da cabeça"] = {**STANDING, 7: (-80, -240), 8: (80, -240), 9: (-60, -330), 10: (60, -330)}
     p["armadilha: levantar só um braço"] = {**STANDING, 7: (-80, -240), 9: (-60, -330)}
     p["BRAÇO ESTENDIDO: braço para o lado"] = {**STANDING, 8: (170, -150), 10: (280, -150)}
@@ -76,12 +81,16 @@ def fired(kpts, bbox):
 
 
 EXPECTED = {
-    "de pé (normal)": [], "QUEDA: deitado no chão": ["QUEDA"],
+    "de pé (normal)": [],
+    # na simulação a QUEDA é só o agachamento (deitado já não é o gesto encenado)
+    "QUEDA: deitado no chão": [] if SIM else ["QUEDA"],
     "armadilha: baixar-se p/ apanhar caixa": [], "SOS: dois braços acima da cabeça": ["SINAL_SOS"],
     "armadilha: levantar só um braço": [], "BRAÇO ESTENDIDO: braço para o lado": ["BRACO_ESTENDIDO"],
     "armadilha: apontar com braço dobrado": [], "armadilha: braços pendurados": [],
     # agachar-se: é a QUEDA na versão de simulação; nas regras normais não dispara nada
     "agachado até ao chão (de cócoras)": ["QUEDA"] if SIM else [],
+    "agachado, pés fora da imagem": ["QUEDA"] if SIM else [],
+    "armadilha: sentado numa cadeira": [],
 }
 
 

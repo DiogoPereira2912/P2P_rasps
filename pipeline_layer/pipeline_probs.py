@@ -299,7 +299,8 @@ class Model_Manager:
         3. Publica as predições para os destinos definidos.
         """
         df = pd.DataFrame(data)
-        df = df.drop(columns=["ts"])
+        # det_q_* = qualidade da deteção, só para o consenso ponderado (não é feature)
+        df = df.drop(columns=[c for c in df.columns if c == "ts" or c.startswith("det_q")])
         # O predict_proba só devolve colunas para as classes que ESTE modelo viu no treino
         # (model.classes_), e cada nó vê classes diferentes. Para os nós poderem agregar,
         # expande-se para o vetor global (todas as classes do global_rules.yaml, pela ordem

@@ -1,0 +1,29 @@
+inicio_s,fim_s,acao,zona,n_camaras,esperado_min_nos_2,instrucao
+0,10,VAZIO,-,0,SAFE,Ninguém no campo de visão
+10,25,PRESENCA,A,2,SAFE,Trabalhar normalmente na zona A
+25,37,SOS,A,2,SINAL_SOS,Dois braços acima da cabeça, de frente
+37,45,PRESENCA,A,2,SAFE,Braços em baixo
+45,51,BRACO,B,2,BRACO_ESTENDIDO,Braço esticado para o lado (curto)
+51,63,ARM_CAIXA,B,2,SAFE,ARMADILHA: apanhar uma caixa
+63,78,QUEDA,B,2,QUEDA,De cócoras DE LADO
+78,86,PRESENCA,B,2,SAFE,Levantar
+86,98,ARM_UM_BRACO,C,2,SAFE,ARMADILHA: levantar só um braço
+98,103,SOS,C,2,SINAL_SOS,SOS curto
+103,113,PRESENCA,C,2,SAFE,Caminhar
+113,119,QUEDA,A,2,QUEDA,De cócoras de frente (curto)
+119,127,PRESENCA,A,2,SAFE,Levantar
+127,142,BRACO,A,2,BRACO_ESTENDIDO,Braço esticado para a FRENTE / diagonal
+142,154,ARM_APONTAR,A,2,SAFE,ARMADILHA: apontar com o braço dobrado
+154,162,VAZIO,-,0,SAFE,Sair do campo de visão
+162,174,QUEDA,D,1,QUEDA,De cócoras na zona D
+174,182,PRESENCA,D,1,SAFE,Levantar
+182,197,SOS,B,2,SINAL_SOS,Dois braços acima da cabeça DE LADO / a acenar
+197,209,ARM_CADEIRA,B,2,SAFE,ARMADILHA: sentar numa cadeira
+209,219,BRACO,C,2,BRACO_ESTENDIDO,Braço para o lado
+219,227,PRESENCA,C,2,SAFE,Braços em baixo
+227,237,QUEDA,C,2,QUEDA,De cócoras
+237,245,PRESENCA,C,2,SAFE,Levantar
+245,255,SOS,D,1,SINAL_SOS,SOS na zona D
+255,261,BRACO,D,1,BRACO_ESTENDIDO,Braço para o lado (curto)
+261,271,ARM_CAIXA,A,2,SAFE,ARMADILHA: apanhar uma caixa
+271,286,VAZIO,-,0,SAFE,Fim
